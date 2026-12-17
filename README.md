@@ -7,6 +7,7 @@ Support, feedback and machines for **Blockwise NC**, the VS Code extension for e
 - [Request a feature](https://github.com/clabraham2/blockwise-nc-support/issues/new?template=feature_request.yml)
 - [Browse open issues](https://github.com/clabraham2/blockwise-nc-support/issues)
 - [Machines](machines/README.md): the folder for machines to use in Blockwise NC
+- [Posts](posts/README.md): CAM posts that write the MDES file Blockwise NC reads, with the MDES Export post for Fusion
 
 You can also file a report from inside VS Code: run **Help: Report Issue…** from the Command Palette and choose Blockwise NC. It fills in your VS Code, OS and extension versions.
 
