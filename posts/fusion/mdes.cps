@@ -1131,7 +1131,8 @@ function formatTransform(pose) {
 function hasFixtureAttachment(entry) {
   // Fusion reports the fixture coordinate system (FCS) of a setup through Section.getFCSOrigin() and getFCSPlane(), as
   // Autodesk's CAMplete and VERICUT posts use it. Without a fixture attachment point the FCS is the model coordinate system.
-  return entry.meshes.fixture != undefined && !isSamePose(entry.fcs, entry.model, 1e-4);
+  // A setup whose fixture has no bodies keeps its attachment point: its stock and part are placed from it.
+  return !isSamePose(entry.fcs, entry.model, 1e-4);
 }
 
 function createWorkAreaAssignment() {
