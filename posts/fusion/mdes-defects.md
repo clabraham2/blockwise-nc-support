@@ -212,27 +212,27 @@ The parameters are `CuttingDiameter`, `DepthOfCutMaximum` or `UsableLength` (flu
 
 All other tools keep the revolved outline (`ModelCuttingTool`), with the connector at `PositiveExtentZ` and no offset. `Tool.getCutterProfile()` gives only the part of the tool below the holder: on every tool of the 60 sample files and of the real job, the profile's height is `tool.bodyLength`, whatever `tool.overallLength` is (a chamfer mill 1.5 in long with 0.5 in below the holder has a 0.5 in profile). The top of the outline is therefore already where the holder ends. `process_types` and `flute_count` are written on both kinds.
 
-The stock, target and fixture each get their own colour, so a reader that shows the file's colours can tell them apart. The stock post wrote all three in nearly the same grey. Fusion passes no colour or appearance to a post, so these are fixed values:
+The stock, target and fixture each get their own color, so a reader that shows the file's colors can tell them apart. The stock post wrote all three in nearly the same gray. Fusion passes no color or appearance to a post, so every color is a fixed value, kept in one table in the post (`mdesColors`): the colors Blockwise NC's backplot shows these bodies in on VS Code's default dark theme, so a file looks the same there with or without the file's colors.
 
 | Item | `color` |
 |---|---|
-| stock | `255,235,60,77` (see-through yellow, as Fusion shows stock; alpha 77 of 255 is 30%, so the target shows through) |
-| target | `76,175,80,255` (green) |
-| fixture | `138,148,158,255` (grey, unchanged) |
+| stock | `209,134,22,77` (see-through orange; alpha 77 of 255 is 30%, so the target shows through) |
+| target | `137,209,133,255` (green) |
+| fixture | `157,157,157,255` (gray) |
 
-A probe is written with a red ball and a white stem, so a reader that shows the file's colours draws it as a probe and not as a cutter. The stock post splits every cutter profile at the flute length and writes the two parts in nearly the same yellow, so the ball of a probe cannot be told from its stem.
+A probe is written with a red ball and a near-white stem, so a reader that shows the file's colors draws it as a probe and not as a cutter. The stock post splits every cutter profile at the flute length and writes the two parts in nearly the same yellow, so the ball of a probe cannot be told from its stem.
 
 - **Split.** A probe's profile (`tool.type == TOOL_PROBE`) is split at the top of its ball: the corner where the ball meets the stem, at the height of the ball's radius (`tool.diameter / 2`). The ball is the `CuttingModel` and the stem is the `NonCuttingModel`. The split falls between two shapes of the profile and cuts none.
-- **Fallback.** Where the profile has no corner at that height, the probe is split at the flute length, as other tools are. It keeps the probe colours.
-- **Other tools** are split and coloured as before.
+- **Fallback.** Where the profile has no corner at that height, the probe is split at the flute length, as other tools are. It keeps the probe colors.
+- **Other tools** are split as before. The cutting part is gold and the rest light gray, so the flutes can be told from the shank. A parametric tool has one `Material`, so it is written in the cutting part's color.
 
 | Item | `color` |
 |---|---|
-| probe ball | `255,0,0,255` (red) |
-| probe stem | `255,255,255,255` (white) |
-| cutting part of any other tool, and a parametric tool | `255,215,0,255` (yellow, as the stock post writes it) |
-| rest of any other tool | `255,215,50,255` (yellow, unchanged) |
-| holder | `0,0,255,255` (blue, unchanged) |
+| probe ball | `241,76,76,255` (red) |
+| probe stem | `229,229,229,255` (near white) |
+| cutting part of any other tool, and a parametric tool | `204,167,0,255` (gold) |
+| rest of any other tool | `204,204,204,255` (light gray) |
+| holder | `154,154,154,255` (mid gray) |
 
 ## Fixture attachment point
 

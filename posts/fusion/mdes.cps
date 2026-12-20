@@ -43,6 +43,18 @@ var outputAsJSON = false;
 var jobSetupVersion = "3.2.0";
 var lengthUnit = "millimetre"; // length_unit of every geometry, the posting unit
 var lengthSuffix = "mm"; // unit after every length value, the posting unit
+// The color of each body, "red,green,blue,alpha": the colors Blockwise NC's backplot shows these bodies in on
+// VS Code's default dark theme, so a file looks the same there with or without the file's colors.
+var mdesColors = {
+  stock      : "209,134,22,77", // orange; alpha 77 of 255 is 30%, so the target shows through
+  target     : "137,209,133,255", // green, the finished part
+  fixture    : "157,157,157,255", // gray
+  toolCutting: "204,167,0,255", // gold, a cutter's cutting part; a parametric tool, which has one color
+  toolShank  : "204,204,204,255", // light gray, the rest of a cutter
+  holder     : "154,154,154,255", // mid gray
+  probeTip   : "241,76,76,255", // red, a probe's ball
+  probeShaft : "229,229,229,255" // near white, a probe's stem
+};
 var workOffsets = []; // one entry per setup and work offset, in the order the sections use them
 var meshSets = []; // the stock, fixture and part meshes of each setup
 var magazineObject;
@@ -285,7 +297,7 @@ function createStockItem(u, meshSet) {
           /*eslint-enable*/
         },
         Material: {
-          "@color": "255,235,60,77" // see-through yellow, as Fusion shows stock (alpha 77 of 255 is 30%)
+          "@color": mdesColors.stock
         }
       },
       Target: (meshSet.part ? {
@@ -298,13 +310,13 @@ function createStockItem(u, meshSet) {
           /*eslint-enable*/
         },
         Material: {
-          "@color": "76,175,80,255" // green, the finished part
+          "@color": mdesColors.target
         }
       } : {
         "@transform" : "none",
         EmptyGeometry: "",
         Material     : {
-          "@color": "76,175,80,255"
+          "@color": mdesColors.target
         }
       })
     }
@@ -340,7 +352,7 @@ function createFixtureItem(u, meshSet) {
           /*eslint-enable*/
         },
         Material: {
-          "@color": "138,148,158,255" // steel grey
+          "@color": mdesColors.fixture
         }
       }
     }
@@ -725,7 +737,7 @@ function createToolAssembly(tool) {
       }
     },
     Material: {
-      "@color": "0,0,255,255" // Set the color of the holder
+      "@color": mdesColors.holder
     }
   };
   var points = getHolderOutline(tool);
@@ -875,7 +887,7 @@ function createCuttingTool(tool, toolName) {
       ToolParameterSet: {
         ToolParameterData: parametric.parameters
       },
-      Material: {"@color":"255,215,0,255"}
+      Material: {"@color":mdesColors.toolCutting}
     };
     if (tool.numberOfFlutes > 0) {
       parametricCuttingTool["@flute_count"] = tool.numberOfFlutes.toString();
@@ -923,8 +935,8 @@ function createCuttingTool(tool, toolName) {
       "@origin"   : "PositiveExtentZ",
       "@direction": "MachineSide"
     },
-    CuttingModel   : getRevolvedModel(getContour(CuttingModel), probe ? "255,0,0,255" : "255,215,0,255"), // a probe's tip red
-    NonCuttingModel: getRevolvedModel(getContour(NonCuttingModel), probe ? "255,255,255,255" : "255,215,50,255") // a probe's stem white
+    CuttingModel   : getRevolvedModel(getContour(CuttingModel), probe ? mdesColors.probeTip : mdesColors.toolCutting),
+    NonCuttingModel: getRevolvedModel(getContour(NonCuttingModel), probe ? mdesColors.probeShaft : mdesColors.toolShank)
   };
   if (tool.numberOfFlutes > 0) {
     ModelCuttingTool["@flute_count"] = tool.numberOfFlutes.toString();
