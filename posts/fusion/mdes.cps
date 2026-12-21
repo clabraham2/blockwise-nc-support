@@ -457,6 +457,24 @@ function doesLineCrossY(line, splitY) {
   return (start[1] <= splitY && end[1] >= splitY) || (start[1] >= splitY && end[1] <= splitY); // Check if the line crosses the y-coordinate
 }
 
+// Function to tell on which side of a given y-coordinate a line lies: -1 at or below it (the first profile),
+// 1 at or above it (the second), 0 across it. A line that only touches the y-coordinate with one end stays
+// whole: split there, it left a segment of no length in the other profile, and so a point of the cutter's
+// radius in the shank's outline. A flat line on the y-coordinate (the step between the flutes and the shank)
+// goes to the profile whose outline it does not double back in: the first where it runs towards the axis
+// (the top of a cutter wider than its shank), the second where it runs away from it (the bottom of a wider
+// shank).
+function getLineSideOfY(line, splitY) {
+  var tolerance = 1e-5;
+  var [start, end] = line; // Destructure the start and end points of the line
+  var below = start[1] <= splitY + tolerance && end[1] <= splitY + tolerance;
+  var above = start[1] >= splitY - tolerance && end[1] >= splitY - tolerance;
+  if (below && above) {
+    return Math.abs(end[0]) < Math.abs(start[0]) ? -1 : 1; // A flat line on the y-coordinate
+  }
+  return below ? -1 : (above ? 1 : 0);
+}
+
 // Function to check if an arc crosses a given y-coordinate
 function doesArcCrossY(arc, splitY) {
   var [start, end, center, direction] = arc; // Destructure the arc properties
@@ -502,7 +520,12 @@ function splitProfileAtY(shapes, splitY) {
 
   for (var shape of shapes) {
     if (shape.type === "line") {
-      if (doesLineCrossY(shape.points, splitY)) {
+      var side = getLineSideOfY(shape.points, splitY); // A line that only touches the y-coordinate is not split
+      if (side < 0) {
+        addShape(profile1, shape); // The line lies at or below the y-coordinate
+      } else if (side > 0) {
+        addShape(profile2, shape); // The line lies at or above the y-coordinate
+      } else if (doesLineCrossY(shape.points, splitY)) {
         var [line1, line2] = splitLineAtY(shape.points, splitY); // Split the line at the y-coordinate
         if (!JSON.stringify(line1[1]).includes("null")) {
           addShape(profile1, {type:"line", points:line1}); // Add the first segment to the first profile

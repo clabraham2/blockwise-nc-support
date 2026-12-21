@@ -121,12 +121,14 @@ Section numbers refer to the MDES 3.2.0 specification.
 - **Order lost.** The non-cutting contour is grouped by element type (`reduce` by key), so every `Point2D` comes before every `Arc2D`. Any non-cutting outline with an arc is scrambled.
 - **Contours left open.** Neither contour returns to the axis.
 - **Can stop the post.** The skip conditions index `NonCuttingModel[g + 1]` and `CuttingModel[g - 1]`. These are undefined when a part has a single entity, and that stops the post with a script error.
+- **A ring of no thickness at a step.** A line that ends exactly at the flute length was still split there, which left a segment of no length in the other part, and a flat step lying on the flute length always went to the non-cutting part. So where the shank is narrower than the cutter, the non-cutting outline ran from the axis out to the cutter's radius and back to the shank's: on the real job's face mill (0, 10) (25, 10) (22.5, 10) and up. Where the shank is wider, the cutting outline got the same ring at the shank's radius.
 
 **Fix.**
 
 - Both contours run from the axis, through the profile in order, and back to the axis. The non-cutting one starts at the split point.
 - Consecutive duplicate points are dropped.
 - If a part is empty, that model is written as `EmptyGeometry`.
+- A line that only touches the flute length with one end stays whole, in the part it lies in. A flat step on the flute length goes to the part whose outline it does not double back in: the cutting part where it runs towards the axis (the top of a cutter wider than its shank), the non-cutting part where it runs away from it (the bottom of a wider shank). The face mill's non-cutting outline is now (0, 10) (22.5, 10) and up; its cutting outline is unchanged.
 
 ## 11. Library structure and mesh references
 
