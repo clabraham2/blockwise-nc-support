@@ -61,6 +61,8 @@ var magazineObject;
 var containerPath; // the .mdes file written
 var containerName; // name of the XML file and of the mesh folder inside the container
 var containerFolder; // holds the contents of the container until onTerminate() zips them
+var fileRetryTime = 10; // seconds a file operation is tried again while another program holds the file open
+var fileRetryInterval = 250; // milliseconds between two tries
 
 function onOpen() {
   // Everything is written in the posting unit: the stock, fixture and part meshes Fusion writes are in it, and so
@@ -141,15 +143,80 @@ function getMeshSet(setupName, model) {
 
 /** Create the appropraite XML output*/
 function onClose() {
-  createContainerFolder();
-  getMeshPaths();
-  createJobSetup();
-  createLibrary();
-  createWorkAreaAssignment();
-  if (magazineObject) {
-    xmlObject.MDESEquipment.MagazineAssignment = magazineObject;
+  var written = false;
+  try {
+    createContainerFolder();
+    getMeshPaths();
+    createJobSetup();
+    createLibrary();
+    createWorkAreaAssignment();
+    if (magazineObject) {
+      xmlObject.MDESEquipment.MagazineAssignment = magazineObject;
+    }
+    closeJobSetup();
+    written = true;
+  } finally {
+    if (!written) {
+      removeContainerFolder(0); // an exception: onTerminate() does not run after it
+    }
   }
-  closeJobSetup();
+}
+
+/**
+  Runs a file operation, again while it fails, for up to the given time in seconds. Returns undefined when it succeeded,
+  and the message of its last error when it did not.
+
+  A program that watches the output folder, such as the sync of a cloud drive or a virus scanner, opens each new file
+  there for a moment. A file operation that meets it fails, a copy with "sharing violation", and succeeds once that
+  program has closed the file. The engine has no function that waits, so the wait is a loop on the clock.
+*/
+function retryFileOperation(operation, seconds) {
+  var end = new Date().getTime() + seconds * 1000;
+  while (true) {
+    try {
+      operation();
+      return undefined;
+    } catch (e) {
+      if (new Date().getTime() >= end) {
+        return ((e && e.message) ? e.message : String(e)).replace(/\.$/, "");
+      }
+    }
+    var next = new Date().getTime() + fileRetryInterval;
+    while (new Date().getTime() < next) {
+      // wait
+    }
+  }
+}
+
+/**
+  Stops with an error about a file or folder that could not be written or removed, after removing the contents folder.
+  error() ends the post at once: no finally block and no onTerminate() runs after it.
+*/
+function fileError(message, reason) {
+  removeContainerFolder(0);
+  error(
+    message + (reason ? " (" + reason + ")" : "") + ". " +
+    localize("Another program may have it open, such as the sync of a cloud drive or a virus scanner. Post again, or post to a folder that is not synced.")
+  );
+}
+
+/**
+  Removes the contents folder, trying for up to the given time in seconds, and returns whether it is gone. The engine
+  reports no error when it cannot remove a folder, so the folder is looked for afterwards.
+*/
+function removeContainerFolder(seconds) {
+  if (!containerFolder) {
+    return true;
+  }
+  retryFileOperation(function () {
+    if (FileSystem.isFolder(containerFolder)) {
+      FileSystem.removeFolderRecursive(containerFolder);
+    }
+    if (FileSystem.isFolder(containerFolder)) {
+      throw new Error("the folder is still there");
+    }
+  }, seconds);
+  return !FileSystem.isFolder(containerFolder);
 }
 
 /**
@@ -176,11 +243,23 @@ function createContainerFolder() {
   }
   containerName = FileSystem.getFilename(containerPath).replace(/\.[^/.]+$/, "");
   containerFolder = FileSystem.getCombinedPath(FileSystem.getFolderPath(containerPath), containerName + ".mdes-contents");
-  if (FileSystem.isFolder(containerFolder)) {
-    FileSystem.removeFolderRecursive(containerFolder);
+  if (!removeContainerFolder(fileRetryTime)) { // left by an earlier posting; what stayed in it would go into the container
+    var leftFolder = containerFolder;
+    containerFolder = undefined; // nothing of this posting is in it
+    fileError(subst(localize("Cannot remove the folder '%1' that an earlier posting left"), leftFolder));
+    return;
   }
-  FileSystem.makeFolder(containerFolder);
-  FileSystem.makeFolder(FileSystem.getCombinedPath(containerFolder, containerName));
+  var meshFolder = FileSystem.getCombinedPath(containerFolder, containerName);
+  var reason = retryFileOperation(function () {
+    FileSystem.makeFolder(containerFolder);
+    FileSystem.makeFolder(meshFolder);
+    if (!FileSystem.isFolder(meshFolder)) {
+      throw new Error("the folder was not made");
+    }
+  }, fileRetryTime);
+  if (reason) {
+    fileError(subst(localize("Cannot make the folder '%1'"), meshFolder), reason);
+  }
 }
 
 /**
@@ -191,10 +270,24 @@ function onTerminate() {
   if (!containerFolder) {
     return;
   }
+  var reason;
   if (!outputAsJSON) {
-    ZipFile.zipTo(containerFolder, containerPath);
+    reason = retryFileOperation(function () {
+      ZipFile.zipTo(containerFolder, containerPath);
+    }, fileRetryTime);
   }
-  FileSystem.removeFolderRecursive(containerFolder);
+  if (reason) {
+    try {
+      FileSystem.remove(containerPath); // a failed zip can leave a part of the container
+    } catch (e) {
+      // it is not there, or it is an older file another program holds open
+    }
+    fileError(subst(localize("Cannot write the MDES file '%1'"), containerPath), reason);
+    return;
+  }
+  if (!removeContainerFolder(fileRetryTime)) {
+    warning(subst(localize("The MDES file is written. The folder '%1' could not be removed: another program may have a file in it open. Delete it yourself."), containerFolder));
+  }
 }
 
 // Function to preprocess JSON data, handling nested objects and arrays
@@ -239,9 +332,15 @@ function closeJobSetup() {
   if (outputAsJSON) {
     write(JSON.stringify(xmlObject, 2, 2));
   } else {
-    var file = new TextFile(FileSystem.getCombinedPath(containerFolder, containerName + ".xml"), true, "utf-8");
-    file.write(xmlDataStr);
-    file.close();
+    var xmlPath = FileSystem.getCombinedPath(containerFolder, containerName + ".xml");
+    var reason = retryFileOperation(function () {
+      var file = new TextFile(xmlPath, true, "utf-8");
+      file.write(xmlDataStr);
+      file.close();
+    }, fileRetryTime);
+    if (reason) {
+      fileError(subst(localize("Cannot write the file '%1'"), xmlPath), reason);
+    }
   }
 }
 
@@ -1265,7 +1364,18 @@ function getMeshPaths() {
   var copyMesh = function (originPath) {
     if (!(originPath in copied)) {
       var path = FileSystem.getCombinedPath(destinationFolder, "mesh_" + ("000" + meshIndex).slice(-4) + ".stl");
-      FileSystem.copyFile(originPath, path);
+      if (!FileSystem.isFile(originPath)) {
+        removeContainerFolder(0); // error() ends the post at once
+        error(subst(localize("The mesh file '%1' of the setup is not there."), originPath));
+        return undefined;
+      }
+      var reason = retryFileOperation(function () {
+        FileSystem.copyFile(originPath, path);
+      }, fileRetryTime);
+      if (reason) {
+        fileError(subst(localize("Cannot copy the mesh file '%1' to '%2'"), originPath, path), reason);
+        return undefined;
+      }
       copied[originPath] = (meshIndex++).toString();
     }
     return copied[originPath];
