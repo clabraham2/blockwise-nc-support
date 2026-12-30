@@ -28,6 +28,9 @@ properties = {
 };
 
 var xyzFormat = createFormat({decimals:(unit == MM ? 3 : 4)});
+// The points of a cutter's outline. A reader takes the cutting diameter as twice a radius of the outline, so a
+// radius needs a decimal more than a diameter written as a parameter (mdesLengthFormat) to give the same diameter.
+var outlineFormat = createFormat({decimals:(unit == MM ? 5 : 6)});
 var spatialFormat = createFormat({decimals:4});
 var mdesLengthFormat = createFormat({decimals:4}); // lengths written with a unit, in the posting unit (see onOpen)
 var mdesAngleFormat = createFormat({decimals:6}); // angles written with a unit, in degrees
@@ -810,6 +813,10 @@ function createToolItems() {
       if (tool.number > 0) { // tool_number is a number; a tool called by name has none
         toolItem["@tool_number"] = tool.number.toString();
       }
+      var outlineType = getOutlineToolType(tool);
+      if (outlineType) { // an outline states no tool type: Blockwise NC reads it from this entry
+        toolItem.CustomAttribute = {"@key":"blockwise.tool.type", "@value":outlineType};
+      }
       toolItem.ConstrainedToolComponent = {
         "@name"     : toolName,
         "@uuid"     : generateUID(),
@@ -941,6 +948,41 @@ function getHolderOutline(tool) {
   return cropped;
 }
 
+// Function to tell whether a tool's shaft is given in sections: a neck above the flutes, a taper up to the shank.
+// A parametric tool has one shank diameter, so such a tool is written as its outline, which has the sections.
+function hasShaftSections(tool) {
+  var shaft = tool.shaft;
+  return !!(shaft && typeof shaft.hasSections == "function" && shaft.hasSections());
+}
+
+// Function to get the tool type Blockwise NC reads for a tool written as an outline only because its shaft has
+// sections (the blockwise.tool.type entry on its Tool), or undefined for any other tool. An outline states no
+// tool type, and a reader can tell a ball or a bull nose from its tip but not an end mill from a reamer. The
+// names are Blockwise NC's, and each is the type it reads from the parametric tool this one would be without
+// the sections: a CentreCuttingEndMill is a ball from a CornerRadius of 99.5 % of half its diameter.
+function getOutlineToolType(tool) {
+  var parametric = hasShaftSections(tool) ? getParametricTool(tool) : undefined;
+  if (!parametric) {
+    return undefined;
+  }
+  switch (parametric.toolType) {
+  case "CentreCuttingEndMill":
+    if (!(tool.cornerRadius > 0)) {
+      return "endmill";
+    }
+    return (tool.cornerRadius >= (tool.diameter / 2) * 0.995) ? "ballmill" : "bullmill";
+  case "BallNosedEndMill":
+    return "ballmill";
+  case "TwistDrill":
+    return "drill";
+  case "SpotDrill":
+    return "spotdrill";
+  case "CylindricalReamer":
+    return "reamer";
+  }
+  return undefined;
+}
+
 /** Returns the MDES tool type and ISO parameters of a Fusion tool, or undefined when MDES has no matching parametric type. */
 function getParametricTool(tool) {
   var dc = tool.diameter;
@@ -1017,11 +1059,12 @@ function getParametricTool(tool) {
   return {toolType:toolType, parameters:parameters, overallLength:oal, protrudingLength:lpr};
 }
 
-// Function to create the cutter: parametric where MDES has the tool type, else the revolved outline
+// Function to create the cutter: parametric where MDES has the tool type and the shaft has no sections, else the
+// revolved outline
 function createCuttingTool(tool, toolName) {
   var connectorUID = generateUID(); // connector at the top of the part below the holder
   var processTypes = (tool.type == TOOL_PROBE) ? "Probing" : "Milling";
-  var parametric = getParametricTool(tool);
+  var parametric = hasShaftSections(tool) ? undefined : getParametricTool(tool);
   if (parametric) {
     var insideHolder = parametric.overallLength - parametric.protrudingLength;
     var parametricCuttingTool = {
@@ -1143,15 +1186,15 @@ function getMDESGeometry(entity) {
   if (entity.type == "line") {
     return {
       "Point2D": {
-        "@x": xyzFormat.format(entity.points[1][0]),
-        "@y": xyzFormat.format(entity.points[1][1])
+        "@x": outlineFormat.format(entity.points[1][0]),
+        "@y": outlineFormat.format(entity.points[1][1])
       }
     };
   } else { // arc
     return {
       "Arc2D": {
-        "@center"            : xyzFormat.format(entity.points[2][0]) + "," + xyzFormat.format(entity.points[2][1]),
-        "@end"               : xyzFormat.format(entity.points[1][0]) + "," + xyzFormat.format(entity.points[1][1]),
+        "@center"            : outlineFormat.format(entity.points[2][0]) + "," + outlineFormat.format(entity.points[2][1]),
+        "@end"               : outlineFormat.format(entity.points[1][0]) + "," + outlineFormat.format(entity.points[1][1]),
         "@rotation_direction": (entity.points[3] == "CCW" ? "counter" : "") + "clockwise"
       }
     };
