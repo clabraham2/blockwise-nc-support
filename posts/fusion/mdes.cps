@@ -955,14 +955,28 @@ function hasShaftSections(tool) {
   return !!(shaft && typeof shaft.hasSections == "function" && shaft.hasSections());
 }
 
+// Function to get the parametric tool a tool is written as, or undefined where it is written as its outline: a
+// tool MDES has no parametric type for, and a tool whose shaft has sections. Where the outline of such a tool
+// lacks a part (nothing of it is above the flutes below the holder, or nothing below them), the sections are
+// not in it either, and the tool stays parametric: an outline with an empty part is one a reader may not draw.
+function getWrittenParametricTool(tool) {
+  var parametric = getParametricTool(tool);
+  if (!parametric || !hasShaftSections(tool)) {
+    return parametric;
+  }
+  var models = getCutterModels(tool);
+  var whole = !isEmptyContour(getContour(models[0])) && !isEmptyContour(getContour(models[1]));
+  return whole ? undefined : parametric;
+}
+
 // Function to get the tool type Blockwise NC reads for a tool written as an outline only because its shaft has
 // sections (the blockwise.tool.type entry on its Tool), or undefined for any other tool. An outline states no
 // tool type, and a reader can tell a ball or a bull nose from its tip but not an end mill from a reamer. The
 // names are Blockwise NC's, and each is the type it reads from the parametric tool this one would be without
 // the sections: a CentreCuttingEndMill is a ball from a CornerRadius of 99.5 % of half its diameter.
 function getOutlineToolType(tool) {
-  var parametric = hasShaftSections(tool) ? getParametricTool(tool) : undefined;
-  if (!parametric) {
+  var parametric = getParametricTool(tool);
+  if (!parametric || getWrittenParametricTool(tool)) {
     return undefined;
   }
   switch (parametric.toolType) {
@@ -1060,11 +1074,11 @@ function getParametricTool(tool) {
 }
 
 // Function to create the cutter: parametric where MDES has the tool type and the shaft has no sections, else the
-// revolved outline
+// revolved outline (getWrittenParametricTool)
 function createCuttingTool(tool, toolName) {
   var connectorUID = generateUID(); // connector at the top of the part below the holder
   var processTypes = (tool.type == TOOL_PROBE) ? "Probing" : "Milling";
-  var parametric = hasShaftSections(tool) ? undefined : getParametricTool(tool);
+  var parametric = getWrittenParametricTool(tool);
   if (parametric) {
     var insideHolder = parametric.overallLength - parametric.protrudingLength;
     var parametricCuttingTool = {
@@ -1092,6 +1106,31 @@ function createCuttingTool(tool, toolName) {
 
   // The cutter profile is the part of the tool below the holder (its height is tool.bodyLength, not
   // tool.overallLength), so the connector at its top needs no offset.
+  var probe = tool.type == TOOL_PROBE;
+  var [CuttingModel, NonCuttingModel] = getCutterModels(tool);
+
+  var ModelCuttingTool = {
+    "@name"         : toolName,
+    "@uuid"         : generateUID(),
+    "@process_types": processTypes,
+    Connector       : {
+      "@name"     : "",
+      "@uuid"     : connectorUID,
+      "@transform": "none",
+      "@origin"   : "PositiveExtentZ",
+      "@direction": "MachineSide"
+    },
+    CuttingModel   : getRevolvedModel(getContour(CuttingModel), probe ? mdesColors.probeTip : mdesColors.toolCutting),
+    NonCuttingModel: getRevolvedModel(getContour(NonCuttingModel), probe ? mdesColors.probeShaft : mdesColors.toolShank)
+  };
+  if (tool.numberOfFlutes > 0) {
+    ModelCuttingTool["@flute_count"] = tool.numberOfFlutes.toString();
+  }
+  return {key:"ModelCuttingTool", value:ModelCuttingTool, connectorUID:connectorUID};
+}
+
+// Function to get the two parts of a tool's outline, cutting and non-cutting, from Fusion's cutter profile
+function getCutterModels(tool) {
   var cutter = tool.getCutterProfile(); // Get the cutter profile of the tool
   var cutterObject = []; // Array to hold the cutter profile entities
   for (var k = 0; k < cutter.getNumberOfEntities() / 2; ++k) {
@@ -1117,28 +1156,8 @@ function createCuttingTool(tool, toolName) {
   cutterObject = joinFlatSteps(cutterObject);
 
   // Split the cutter profile into cutting and non-cutting models: a probe's at the top of its ball, any other tool's at its flute length
-  var probe = tool.type == TOOL_PROBE;
-  var ballSplit = probe ? splitProbeProfile(cutterObject, tool.diameter / 2) : undefined;
-  var [CuttingModel, NonCuttingModel] = ballSplit || splitProfileAtY(cutterObject, tool.fluteLength);
-
-  var ModelCuttingTool = {
-    "@name"         : toolName,
-    "@uuid"         : generateUID(),
-    "@process_types": processTypes,
-    Connector       : {
-      "@name"     : "",
-      "@uuid"     : connectorUID,
-      "@transform": "none",
-      "@origin"   : "PositiveExtentZ",
-      "@direction": "MachineSide"
-    },
-    CuttingModel   : getRevolvedModel(getContour(CuttingModel), probe ? mdesColors.probeTip : mdesColors.toolCutting),
-    NonCuttingModel: getRevolvedModel(getContour(NonCuttingModel), probe ? mdesColors.probeShaft : mdesColors.toolShank)
-  };
-  if (tool.numberOfFlutes > 0) {
-    ModelCuttingTool["@flute_count"] = tool.numberOfFlutes.toString();
-  }
-  return {key:"ModelCuttingTool", value:ModelCuttingTool, connectorUID:connectorUID};
+  var ballSplit = (tool.type == TOOL_PROBE) ? splitProbeProfile(cutterObject, tool.diameter / 2) : undefined;
+  return ballSplit || splitProfileAtY(cutterObject, tool.fluteLength);
 }
 
 // Function to get the contour of a part of the cutter profile, from the axis back to the axis, in profile order
@@ -1166,9 +1185,14 @@ function getContour(model) {
   return contour;
 }
 
+// Function to tell whether a contour has too few points to be a geometry
+function isEmptyContour(contour) {
+  return contour.length < 2;
+}
+
 // Function to get a revolved model, or an empty one when there is no contour
 function getRevolvedModel(contour, color) {
-  if (contour.length < 2) {
+  if (isEmptyContour(contour)) {
     return {"@transform":"none", EmptyGeometry:"", Material:{"@color":color}};
   }
   return {
