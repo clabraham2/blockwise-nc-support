@@ -603,6 +603,36 @@ function doesArcCrossY(arc, splitY) {
   });
 }
 
+// Function to join a step out and back on one height into one line. Fusion's profile of a tool whose neck is
+// thinner than its shank steps out to the shank's diameter at the top of the flutes and back in to the neck, on
+// one height. Split at that height, the step out went to one part and the step back to the other, so the
+// non-cutting part began at the shank's radius and sloped in to the top of the neck: a cone that the tool does
+// not have. Joined, the two steps are the one line from the flutes to the neck. Only two flat lines that run in
+// opposite directions are joined: any other line is left as Fusion gives it.
+function joinFlatSteps(shapes) {
+  var tolerance = 1e-5;
+  var getRun = function (shape) { // how far a flat line runs away from the axis; undefined for any other shape
+    var flat = shape.type == "line" && Math.abs(shape.points[0][1] - shape.points[1][1]) < tolerance;
+    return flat ? shape.points[1][0] - shape.points[0][0] : undefined;
+  };
+  var joined = [];
+  for (var i = 0; i < shapes.length; ++i) {
+    var shape = shapes[i];
+    var last = joined.length > 0 ? joined[joined.length - 1] : undefined;
+    var run = getRun(shape);
+    var lastRun = last ? getRun(last) : undefined;
+    var back = run !== undefined && lastRun !== undefined &&
+      Math.abs(run) > tolerance && Math.abs(lastRun) > tolerance && (run > 0) != (lastRun > 0) &&
+      Math.abs(last.points[1][1] - shape.points[0][1]) < tolerance;
+    if (back) {
+      joined[joined.length - 1] = {type:"line", points:[last.points[0], shape.points[1]]};
+    } else {
+      joined.push(shape);
+    }
+  }
+  return joined;
+}
+
 // Function to split a profile of shapes at a given y-coordinate
 function splitProfileAtY(shapes, splitY) {
   var profile1 = []; // First profile segment
@@ -1040,6 +1070,8 @@ function createCuttingTool(tool, toolName) {
       });
     }
   }
+
+  cutterObject = joinFlatSteps(cutterObject);
 
   // Split the cutter profile into cutting and non-cutting models: a probe's at the top of its ball, any other tool's at its flute length
   var probe = tool.type == TOOL_PROBE;

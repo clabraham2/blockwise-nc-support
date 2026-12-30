@@ -122,6 +122,7 @@ Section numbers refer to the MDES 3.2.0 specification.
 - **Contours left open.** Neither contour returns to the axis.
 - **Can stop the post.** The skip conditions index `NonCuttingModel[g + 1]` and `CuttingModel[g - 1]`. These are undefined when a part has a single entity, and that stops the post with a script error.
 - **A ring of no thickness at a step.** A line that ends exactly at the flute length was still split there, which left a segment of no length in the other part, and a flat step lying on the flute length always went to the non-cutting part. So where the shank is narrower than the cutter, the non-cutting outline ran from the axis out to the cutter's radius and back to the shank's: on the real job's face mill (0, 10) (25, 10) (22.5, 10) and up. Where the shank is wider, the cutting outline got the same ring at the shank's radius.
+- **A cone that is not there, above a neck.** For a slot mill whose neck is thinner than its shank, Fusion's profile steps out to the shank's radius at the top of the cutter and back in to the neck, on one height: for a 2.362 mm slot mill with a 1.194 mm neck and a 3.175 mm shank, (1.181, 0.635) to (1.587, 0.635), then to (0.597, 0.635), then up the neck. Split at that height, the step out went to the non-cutting part and the step back to the cutting part. The non-cutting outline was (0, 0.635) (1.181, 0.635) (1.587, 0.635) (0.597, 4.216) and up: a cone from the shank's radius at the top of the cutter down to the neck's at its top, wider than the cutter itself, where the tool has a neck of 0.597 mm radius.
 
 **Fix.**
 
@@ -129,6 +130,7 @@ Section numbers refer to the MDES 3.2.0 specification.
 - Consecutive duplicate points are dropped.
 - If a part is empty, that model is written as `EmptyGeometry`.
 - A line that only touches the flute length with one end stays whole, in the part it lies in. A flat step on the flute length goes to the part whose outline it does not double back in: the cutting part where it runs towards the axis (the top of a cutter wider than its shank), the non-cutting part where it runs away from it (the bottom of a wider shank). The face mill's non-cutting outline is now (0, 10) (22.5, 10) and up; its cutting outline is unchanged.
+- Two flat lines of the profile that follow each other on one height in opposite directions, a step out and back, are joined into one line before the split: the line from the cutter to the neck. No other line is changed. The slot mill's non-cutting outline is now (0, 0.635) (0.597, 0.635) (0.597, 4.216) and up.
 
 ## 11. Library structure and mesh references
 
