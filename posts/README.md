@@ -41,6 +41,7 @@ Open the program in Blockwise NC. **Show MDES Report** lists what the file holds
 
 - **"Failed to post data".** Fusion can show this message and leave a `.mdes.failed` file although the `.mdes` file is complete. The cause is in Fusion and is not known. Other posts on the same computer showed the same.
 - **A folder that is synced or scanned.** The sync of a cloud drive or a virus scanner can hold a new file open for a moment. The post waits for it, up to 10 seconds. If it stops with "Another program may have it open", post again, or post to a folder that is not synced.
+- **A tool with a neck or a taper above the flutes** (shaft segments in Fusion's tool library) is written with them, so the neck is drawn and checked at its real diameter. The file states the tool as its outline, and names its type for Blockwise NC.
 - **A tool without a holder** is written as the cutter alone, and the post warns for each one.
 - **A tool numbered 0** is written as a tool the control calls by name. Its name is the tool's description.
 - **The stock, finished part and fixture** are the ones the Fusion setup states. A setup without a fixture is written without one.
