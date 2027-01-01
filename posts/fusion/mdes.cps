@@ -64,6 +64,8 @@ var magazineObject;
 var containerPath; // the .mdes file written
 var containerName; // name of the XML file and of the mesh folder inside the container
 var containerFolder; // holds the contents of the container until onTerminate() zips them
+var containerFiles = []; // the files in that folder: name, the path inside the container, and path, where the file is
+var binaryLoadLimit = 16777216; // BinaryFile.loadBinary() fails on a file of this many bytes or more
 var fileRetryTime = 10; // seconds a file operation is tried again while another program holds the file open
 var fileRetryInterval = 250; // milliseconds between two tries
 
@@ -193,13 +195,14 @@ function retryFileOperation(operation, seconds) {
 
 /**
   Stops with an error about a file or folder that could not be written or removed, after removing the contents folder.
-  error() ends the post at once: no finally block and no onTerminate() runs after it.
+  error() ends the post at once: no finally block and no onTerminate() runs after it. The error says another program
+  may have the file open, unless that cannot be the cause (notHeld).
 */
-function fileError(message, reason) {
+function fileError(message, reason, notHeld) {
   removeContainerFolder(0);
   error(
-    message + (reason ? " (" + reason + ")" : "") + ". " +
-    localize("Another program may have it open, such as the sync of a cloud drive or a virus scanner. Post again, or post to a folder that is not synced.")
+    message + (reason ? " (" + reason + ")" : "") + "." + (notHeld ? "" : " " +
+    localize("Another program may have it open, such as the sync of a cloud drive or a virus scanner. Post again, or post to a folder that is not synced."))
   );
 }
 
@@ -268,16 +271,27 @@ function createContainerFolder() {
 /**
   Writes the container: a zip file with the XML file and the mesh folder at its top level. The output file is still
   open while onClose() runs, so the zip can only replace it here.
+
+  On Windows the engine zips the contents folder. On macOS ZipFile.zipTo() is reported not to write the container, so
+  the post writes the zip file itself, or has the zip program of macOS write it when a file is too large to load.
 */
 function onTerminate() {
   if (!containerFolder) {
     return;
   }
   var reason;
+  var large = false; // on macOS, a file is too large to load
   if (!outputAsJSON) {
-    reason = retryFileOperation(function () {
-      ZipFile.zipTo(containerFolder, containerPath);
-    }, fileRetryTime);
+    if (getPlatform() == "WIN32") {
+      reason = retryFileOperation(function () {
+        ZipFile.zipTo(containerFolder, containerPath);
+      }, fileRetryTime);
+    } else {
+      for (var i = 0; i < containerFiles.length; ++i) {
+        large = large || FileSystem.getFileSize(containerFiles[i].path) >= binaryLoadLimit;
+      }
+      reason = large ? runZipProgram() : retryFileOperation(writeContainer, fileRetryTime);
+    }
   }
   if (reason) {
     try {
@@ -285,12 +299,139 @@ function onTerminate() {
     } catch (e) {
       // it is not there, or it is an older file another program holds open
     }
-    fileError(subst(localize("Cannot write the MDES file '%1'"), containerPath), reason);
+    fileError(subst(localize("Cannot write the MDES file '%1'"), containerPath), reason, large);
     return;
   }
   if (!removeContainerFolder(fileRetryTime)) {
     warning(subst(localize("The MDES file is written. The folder '%1' could not be removed: another program may have a file in it open. Delete it yourself."), containerFolder));
   }
+}
+
+/**
+  Writes the container from the files of the contents folder, without ZipFile: a zip file whose entries are stored,
+  not compressed. The engine lists no folder, so the files are those the post noted as it wrote them. Each file has
+  to be smaller than 16 MiB: the engine loads no larger one, and gives no other way to read a file.
+*/
+function writeContainer() {
+  var now = new Date();
+  var stamp = toLittleEndian((now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1), 2) +
+    toLittleEndian(((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate(), 2);
+  var parts = []; // the container, in order
+  var directory = []; // the central directory, which follows the files
+  var offset = 0;
+  var directorySize = 0;
+  for (var i = 0; i < containerFiles.length; ++i) {
+    var data = BinaryFile.loadBinary(containerFiles[i].path); // one character per byte
+    var name = toUtf8(containerFiles[i].name);
+    var fields = toLittleEndian(20, 2) + // version needed to read the entry, 2.0
+      toLittleEndian(name.length != containerFiles[i].name.length ? 0x0800 : 0, 2) + // the name is UTF-8
+      toLittleEndian(0, 2) + // stored
+      stamp +
+      toLittleEndian(getCrc32(data), 4) +
+      toLittleEndian(data.length, 4) + // size in the container
+      toLittleEndian(data.length, 4) + // size of the file
+      toLittleEndian(name.length, 2) +
+      toLittleEndian(0, 2); // no extra field
+    var header = "PK\x03\x04" + fields + name;
+    var entry = "PK\x01\x02" + toLittleEndian(20, 2) + fields +
+      toLittleEndian(0, 2) + // no comment
+      toLittleEndian(0, 2) + // first disk
+      toLittleEndian(0, 2) + toLittleEndian(0, 4) + // no attributes
+      toLittleEndian(offset, 4) + name;
+    parts.push(header, data);
+    directory.push(entry);
+    offset += header.length + data.length;
+    directorySize += entry.length;
+  }
+  if (offset + directorySize > 0xffffffff) {
+    throw new Error("the files are larger than a zip file can hold");
+  }
+  var end = "PK\x05\x06" + toLittleEndian(0, 2) + toLittleEndian(0, 2) +
+    toLittleEndian(directory.length, 2) + toLittleEndian(directory.length, 2) +
+    toLittleEndian(directorySize, 4) + toLittleEndian(offset, 4) +
+    toLittleEndian(0, 2); // no comment
+  BinaryFile.saveBinary(containerPath, parts.concat(directory, end).join(""));
+}
+
+/**
+  Writes the container with the zip program of macOS, run in the contents folder, and returns undefined, or the reason
+  when the container is not written. The program gets no path that depends on the output file, so no name has to be
+  quoted for it: it writes a file beside the contents folder, which then becomes the container.
+*/
+function runZipProgram() {
+  var name = "mdes-" + new Date().getTime() + ".zip";
+  var path = FileSystem.getCombinedPath(FileSystem.getFolderPath(containerPath), name);
+  var code;
+  try {
+    code = execute("/usr/bin/zip", "-r -q -X -D ../" + name + " .", true, containerFolder);
+    if (code == 0 && FileSystem.isFile(path)) {
+      if (FileSystem.isFile(containerPath)) {
+        FileSystem.remove(containerPath); // the empty output file, or an older container
+      }
+      FileSystem.moveFile(path, containerPath);
+      return undefined;
+    }
+  } catch (e) {
+    // the program did not run, or the file could not be moved
+  }
+  try {
+    FileSystem.remove(path);
+  } catch (e) {
+    // the program wrote no file
+  }
+  return "a file in it is 16 MB or larger, and the zip program of macOS did not write it";
+}
+
+/** Returns the value as the given number of bytes, lowest first, one character per byte. */
+function toLittleEndian(value, bytes) {
+  var result = "";
+  for (var i = 0; i < bytes; ++i) {
+    result += String.fromCharCode(value % 256);
+    value = Math.floor(value / 256);
+  }
+  return result;
+}
+
+/** Returns the text as UTF-8, one character per byte. */
+function toUtf8(text) {
+  var result = "";
+  for (var i = 0; i < text.length; ++i) {
+    var code = text.charCodeAt(i);
+    if (code >= 0xd800 && code < 0xdc00 && i + 1 < text.length) { // the first half of a character above U+FFFF
+      code = 0x10000 + ((code - 0xd800) << 10) + (text.charCodeAt(++i) - 0xdc00);
+    }
+    if (code < 0x80) {
+      result += String.fromCharCode(code);
+    } else if (code < 0x800) {
+      result += String.fromCharCode(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
+    } else if (code < 0x10000) {
+      result += String.fromCharCode(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+    } else {
+      result += String.fromCharCode(0xf0 | (code >> 18), 0x80 | ((code >> 12) & 0x3f), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+    }
+  }
+  return result;
+}
+
+var crcTable; // the CRC-32 of each byte value
+
+/** Returns the CRC-32 a zip file states for the data, a string with one character per byte. */
+function getCrc32(data) {
+  if (!crcTable) {
+    crcTable = [];
+    for (var n = 0; n < 256; ++n) {
+      var c = n;
+      for (var k = 0; k < 8; ++k) {
+        c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      }
+      crcTable.push(c);
+    }
+  }
+  var crc = -1;
+  for (var i = 0; i < data.length; ++i) {
+    crc = crcTable[(crc ^ data.charCodeAt(i)) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ -1) >>> 0;
 }
 
 // Function to preprocess JSON data, handling nested objects and arrays
@@ -344,6 +485,7 @@ function closeJobSetup() {
     if (reason) {
       fileError(subst(localize("Cannot write the file '%1'"), xmlPath), reason);
     }
+    containerFiles.push({name:containerName + ".xml", path:xmlPath});
   }
 }
 
@@ -1475,6 +1617,7 @@ function getMeshPaths() {
         fileError(subst(localize("Cannot copy the mesh file '%1' to '%2'"), originPath, path), reason);
         return undefined;
       }
+      containerFiles.push({name:containerName + "/" + FileSystem.getFilename(path), path:path});
       copied[originPath] = (meshIndex++).toString();
     }
     return copied[originPath];
