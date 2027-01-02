@@ -1,0 +1,22 @@
+#!/bin/sh
+# Stops a commit whose message does not follow Conventional Commits.
+# Turn it on once in each clone: git config core.hooksPath .githooks
+
+# Git writes the message of a merge itself.
+if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+  exit 0
+fi
+
+# Drop what Git drops: the diff of "git commit -v" and the comment lines.
+message=$(sed '/^. -* >8 -*$/,$d' "$1" | git stripspace --strip-comments)
+
+# An autosquash commit is folded into another one before it is merged. The
+# workflow on GitHub does not let one through.
+case $message in
+  'fixup! '* | 'squash! '* | 'amend! '*) exit 0 ;;
+esac
+
+if ! printf '%s\n' "$message" | sh .github/scripts/check-commit-message.sh >&2; then
+  echo "Nothing was committed. See CONTRIBUTING.md." >&2
+  exit 1
+fi
