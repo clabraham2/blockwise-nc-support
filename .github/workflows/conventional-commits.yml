@@ -1,0 +1,55 @@
+name: Conventional Commits
+
+on:
+  pull_request:
+    # "edited" runs the check again when the title changes.
+    types: [opened, edited, reopened, synchronize]
+  push:
+    # A title can still be changed in the merge dialog, after the check.
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: conventional-commits
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # A squash merge takes its first line from the title or from the only commit.
+      - name: Check the pull request title
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: printf '%s\n' "$TITLE" | sh .github/scripts/check-commit-message.sh
+
+      - name: Check the commit messages
+        if: ${{ !cancelled() }}
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.after }}
+        run: |
+          # A merge of main into a pull request's branch keeps Git's own message.
+          merges=
+          if [ "$EVENT" = pull_request ]; then merges=--no-merges; fi
+
+          # After a force push the old commit may be gone: check the new one alone.
+          if git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            commits=$(git rev-list --reverse $merges "$BASE..$HEAD")
+          else
+            commits=$HEAD
+          fi
+
+          status=0
+          for commit in $commits; do
+            echo "Commit $commit"
+            git log -1 --format=%B "$commit" |
+              sh .github/scripts/check-commit-message.sh || status=1
+          done
+          exit $status
